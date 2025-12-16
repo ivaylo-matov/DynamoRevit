@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Resources;
+using System.Xml.Linq;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -56,6 +57,13 @@ namespace Dynamo.Applications
         {
             var version = Assembly.GetExecutingAssembly().GetName().Version;
             var dynamoRevitRootDirectory = Path.GetDirectoryName(Path.GetDirectoryName(assemblyName));
+
+            // Prefer explicit Dynamo core path from config (useful for dev builds).
+            // This file is emitted by the build at: <output>\..\Dynamo.config
+            var configuredCorePath = TryGetDynamoCorePathFromConfig(dynamoRevitRootDirectory);
+            if (!string.IsNullOrEmpty(configuredCorePath))
+                return configuredCorePath;
+
             var dynamoRoot = GetDynamoRoot(dynamoRevitRootDirectory);
             
             var assembly = Assembly.LoadFrom(Path.Combine(dynamoRevitRootDirectory, "DynamoInstallDetective.dll"));
@@ -78,7 +86,11 @@ namespace Dynamo.Applications
         /// <returns>The root folder path of Dynamo Core</returns>
         private static string GetDynamoRoot(string dynamoRevitRoot)
         {
-            //TODO: use config file to setup Dynamo Path for debug builds.
+            // Prefer explicit Dynamo core path from config (useful for dev builds).
+            // Keep the old convention-based fallback for existing setups.
+            var configuredCorePath = TryGetDynamoCorePathFromConfig(dynamoRevitRoot);
+            if (!string.IsNullOrEmpty(configuredCorePath))
+                return configuredCorePath;
 
             //When there is no config file, just replace DynamoRevit by Dynamo 
             //from the 'dynamoRevitRoot' folder.
@@ -91,6 +103,46 @@ namespace Dynamo.Applications
             }
             
             return parent != null ? Path.Combine(Path.GetDirectoryName(parent.FullName), @"Dynamo", path) : dynamoRevitRoot;
+        }
+
+        private static string TryGetDynamoCorePathFromConfig(string dynamoRevitRootDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(dynamoRevitRootDirectory))
+                return null;
+
+            // Build emits Dynamo.config next to the output root:
+            // <repo>\bin\<platform>\<config>\Dynamo.config
+            var configPath = Path.Combine(dynamoRevitRootDirectory, "Dynamo.config");
+            if (!File.Exists(configPath))
+                return null;
+
+            try
+            {
+                var doc = XDocument.Load(configPath);
+                var dynamoRuntimeValue = doc
+                    .Descendants("appSettings")
+                    .Descendants("add")
+                    .FirstOrDefault(e => string.Equals((string)e.Attribute("key"), "DynamoRuntime", StringComparison.OrdinalIgnoreCase))
+                    ?.Attribute("value")?.Value;
+
+                if (string.IsNullOrWhiteSpace(dynamoRuntimeValue))
+                    return null;
+
+                var path = dynamoRuntimeValue.Trim().Trim('"');
+                if (!Directory.Exists(path))
+                    return null;
+
+                // Validate this looks like a DynamoCore runtime folder.
+                if (!File.Exists(Path.Combine(path, "DynamoCore.dll")))
+                    return null;
+
+                return path;
+            }
+            catch
+            {
+                // If the config is malformed, fall back to the legacy resolution logic.
+                return null;
+            }
         }
 
         private static string dynamopath;
