@@ -478,11 +478,31 @@ namespace Dynamo.Applications
                         MessageBoxButton.OKCancel,
                         MessageBoxImage.Error))
                 {
-                    System.Diagnostics.Process.Start("http://dynamobim.org/download/");
+                    TryOpenUrlInBrowser("https://dynamobim.org/download/");
                 }
                 return false;
             }
             return true;
+        }
+
+        private static void TryOpenUrlInBrowser(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return;
+
+            try
+            {
+                // .NET (Core/5+/8+) requires UseShellExecute=true to open URLs.
+                System.Diagnostics.Process.Start(new ProcessStartInfo
+                {
+                    FileName = url,
+                    UseShellExecute = true
+                });
+            }
+            catch
+            {
+                // Swallow to avoid crashing Revit startup if browser launch fails.
+            }
         }
     }
 }
